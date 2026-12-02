@@ -3,6 +3,7 @@ mod transcript;
 
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     path::PathBuf,
     sync::{
         Arc,
@@ -100,13 +101,15 @@ impl App {
             && count > 0
             && !state.sessions.contains_key(&guild_id.get())
         {
-            self.start_session(http, guild_id, cfg, &mut state).await?;
+            self.start_session(cache, http, guild_id, cfg, &mut state)
+                .await?;
         }
         Ok(())
     }
 
     async fn start_session(
         &self,
+        cache: &Cache,
         http: &Http,
         guild_id: GuildId,
         cfg: GuildConfig,
@@ -121,7 +124,7 @@ impl App {
             .say(
                 http,
                 format!(
-                    "🔴 Recording started in <#{}>. Everyone in that voice channel is being recorded. Separate speaker tracks are stored.{}",
+                    "🔴 Connecting to record in <#{}>. Everyone in that voice channel will be recorded once the voice connection is ready. Separate speaker tracks are stored.{}",
                     cfg.voice_channel_id,
                     if self.transcription_enabled {
                         " The audio will be sent to a transcription provider after recording ends, and the completed transcript will be posted in this channel."
@@ -148,17 +151,33 @@ impl App {
             );
             call.add_global_event(CoreEvent::VoiceTick.into(), audio_receiver);
         }
-        if let Err(join_error) = self.manager.join(guild_id, voice_channel).await {
+        let joined = await_voice_connection(
+            cache,
+            guild_id,
+            cfg.voice_channel_id,
+            self.manager.join(guild_id, voice_channel),
+            Duration::from_secs(30),
+        )
+        .await;
+        if !matches!(joined, Ok(true)) {
             recording.sink().deactivate();
-            let _ = self.manager.remove(guild_id).await;
+            if let Err(err) = self.manager.remove(guild_id).await {
+                warn!(guild = guild_id.get(), %err, "could not disconnect after an incomplete voice connection");
+            }
             self.recorder.abort(recording).await;
-            let _ = notice_channel
-                .say(
-                    http,
-                    "Recording could not start because the bot could not join the voice channel.",
-                )
-                .await;
-            return Err(anyhow!("could not join voice channel: {join_error}"));
+            let (message, result) = match joined {
+                Ok(false) => (
+                    "Recording cancelled because the voice channel became empty before the connection was ready. No recording or transcript was created.",
+                    Ok(()),
+                ),
+                Err(err) => (
+                    "Recording could not start because the voice connection failed or timed out. No recording or transcript was created.",
+                    Err(err),
+                ),
+                Ok(true) => unreachable!(),
+            };
+            let _ = notice_channel.say(http, message).await;
+            return result;
         }
         info!(guild = guild_id.get(), "recording started");
         state.sessions.insert(
@@ -169,6 +188,15 @@ impl App {
                 recording,
             },
         );
+        if let Err(err) = notice_channel
+            .say(
+                http,
+                format!("🔴 Recording started in <#{}>.", cfg.voice_channel_id),
+            )
+            .await
+        {
+            warn!(guild = guild_id.get(), %err, "could not post the recording start confirmation");
+        }
         Ok(())
     }
 
@@ -211,6 +239,35 @@ impl App {
         }
         drop(state);
         self.recorder.wait_for_processing().await;
+    }
+}
+
+async fn await_voice_connection<T>(
+    cache: &Cache,
+    guild_id: GuildId,
+    voice_channel_id: u64,
+    joining: impl Future<Output = songbird::error::JoinResult<T>>,
+    deadline: Duration,
+) -> Result<bool> {
+    let empty = async {
+        loop {
+            if count_people(cache, guild_id, voice_channel_id) == Some(0) {
+                break;
+            }
+            // Serenity updates the voice cache before dispatching handlers. Checking it
+            // here lets a departure cancel startup even while reconciliation owns state.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = empty => Ok(false),
+        result = tokio::time::timeout(deadline, joining) => {
+            result
+                .context("voice connection startup timed out")?
+                .map(|_| true)
+                .map_err(|err| anyhow!("could not join voice channel: {err}"))
+        }
     }
 }
 
