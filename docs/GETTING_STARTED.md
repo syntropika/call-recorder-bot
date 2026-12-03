@@ -42,4 +42,4 @@ Run this command in the Discord server as a member with **Manage Server** permis
 
 The bot posts notices and completed transcript attachments in the voice channel's text chat by default. The optional `notices` argument selects another text or voice channel. Use `/record-status` to inspect the setup and `/record-disable` to stop automatic recording.
 
-Before enabling automatic capture, tell participants about recording, separate speaker tracks, and transcription. The bot posts a notice before joining and an end notice after leaving. A failed start notice prevents recording. Follow your server rules and applicable consent requirements. [Operations](OPERATIONS.md) explains where recordings are kept and how failed jobs are recovered.
+Before enabling automatic capture, tell participants about recording, separate speaker tracks, and transcription. The bot posts a notice before joining, confirms recording once connected, and posts an end notice after leaving. A failed start notice prevents recording. Follow your server rules and applicable consent requirements. [Operations](OPERATIONS.md) explains where recordings are kept and how failed jobs are recovered.

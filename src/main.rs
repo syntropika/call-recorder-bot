@@ -7,6 +7,7 @@ mod recording;
 mod recording_name;
 mod settings;
 mod storage;
+mod tls;
 mod transcription;
 
 use std::{
@@ -39,6 +40,7 @@ fn recording_origin(path: &Path, room_id: &str) -> Result<RecordingOrigin> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    tls::initialize();
     dotenvy::dotenv().ok();
     let settings = AppSettings::load(Path::new("config.toml"))?;
     tracing_subscriber::fmt()

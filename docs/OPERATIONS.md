@@ -2,6 +2,8 @@
 
 The bot starts recording when someone joins the configured voice channel. When the last human participant leaves, the bot disconnects and finalizes the session. Other bots do not keep a session open. Periodic reconciliation also retries disconnects and clears a voice connection left without an active recording. It also finalizes active files on a normal shutdown (`Ctrl+C` or `SIGTERM`) and waits for in-progress transcription.
 
+Before connecting, the bot posts a recording notice. It confirms that recording has started only after the voice connection is ready. Startup is cancelled if the channel becomes empty, and a connection that does not become ready within 30 seconds is disconnected. Failed or cancelled startup does not publish a recording or transcript; the notice channel receives the outcome.
+
 ## Files and names
 
 With `storage.provider = "local"`, files are kept under `<app.data_dir>/recordings/discord/<guild-id>/`:
